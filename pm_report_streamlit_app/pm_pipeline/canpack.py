@@ -31,12 +31,12 @@ accounted for. Only the true last FG (in sheet order) still drawing on that
 item shows the real remaining pool, since it's the only one whose number
 won't be made stale by someone claiming more after it. An item not shared
 with anyone is trivially its own "last user", so this never changes its
-numbers. Leftover CFC/CTN is the actual PIECES left over once the whole
-chain is done with a shared item - Stock pool and Pending PO pool combined,
-since both are real pieces nobody's Can Pack claimed - not a case count,
-since a material can be the binding constraint (0 cases of case-level
-"slack") while still leaving a handful of pieces that don't add up to one
-more case. It's likewise shown only on that same true last FG.
+numbers. Leftover CFC/CTN is the cases left over once the whole chain is
+done with a shared item - Stock pool and Pending PO pool combined, in
+pieces nobody's Can Pack claimed, converted to cases via each item's own
+qty-per-case ratio (summed across items when a bucket has more than one,
+e.g. a combo pack) - the same ratio used for that item's own Stock/Pending
+PO case counts above. It's likewise shown only on that same true last FG.
 
 This sheet deliberately ignores date/week windowing - Total Available Sale
 Orders BC is summed across the *entire* order book, no cutoff.
@@ -211,14 +211,25 @@ def build_canpack(master_fgs, fg_cfc, fg_ctn, fg_brand, stock, canpack_rows, pen
             remaining_stock[k] = remaining_stock.get(k, 0.0) - ctn_from_stock * (qty or 0)
             remaining_po[k] = remaining_po.get(k, 0.0) - ctn_from_po * (qty or 0)
 
-        # Leftover = actual pieces left in the Stock pool *and* the Pending
-        # PO pool, read right after this row's own deduction from both -
-        # correct for the true last user of a shared item, since nothing
-        # after it will deduct any further.
-        leftover_cfc = round(sum(remaining_stock.get(i.upper(), 0.0) + remaining_po.get(i.upper(), 0.0)
-                                  for i, _ in cfc_items)) if cfc_items else None
-        leftover_ctn = round(sum(remaining_stock.get(i.upper(), 0.0) + remaining_po.get(i.upper(), 0.0)
-                                  for i, _ in ctn_items)) if ctn_items else None
+        # Leftover = cases left in the Stock pool *and* the Pending PO pool,
+        # read right after this row's own deduction from both - correct for
+        # the true last user of a shared item, since nothing after it will
+        # deduct any further. Converted from pieces to cases via each item's
+        # own qty-per-case ratio (summed across items when a bucket has more
+        # than one, e.g. a combo pack), the same ratio used for that item's
+        # own Stock/Pending PO case counts above.
+        def _leftover_cases(items):
+            if not items:
+                return None
+            total = 0.0
+            for i, qty in items:
+                pieces = remaining_stock.get(i.upper(), 0.0) + remaining_po.get(i.upper(), 0.0)
+                q = qty if qty else 0
+                total += pieces / q if q > 0 else 0.0
+            return round(total)
+
+        leftover_cfc = _leftover_cases(cfc_items)
+        leftover_ctn = _leftover_cases(ctn_items)
         if leftover_cfc is not None and not is_last_cfc:
             leftover_cfc = None
         if leftover_ctn is not None and not is_last_ctn:
